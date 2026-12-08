@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<link rel="manifest" href="./manifest.json">
+<!-- 注册 Service Worker -->
+<script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js');
+    });
+  }
+</script>
+
+<!-- iOS 适配（让苹果 Safari 也支持全屏和图标） -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="记账">
+<link rel="apple-touch-icon" href="./icon-192.png">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>我的网页记账本</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+        body { background-color: #f5f5f5; color: #333; padding-bottom: 80px; }
+        .container { max-width: 500px; margin: 0 auto; padding: 20px; }
+        
+        /* 顶部卡片 UI */
+        .header-card { background: linear-gradient(135deg, #fff1b8, #ffd97a); border-radius: 16px; padding: 24px; margin-bottom: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+        .today { font-size: 14px; color: #666; margin-bottom: 5px; }
+        .today-amount { font-size: 32px; font-weight: bold; margin-bottom: 20px; }
+        .month-stats { display: flex; justify-content: space-between; border-top: 1px solid rgba(0,0,0,0.05); padding-top: 15px; }
+        .stat-box { flex: 1; }
+        .stat-label { font-size: 12px; color: #666; display: block; margin-bottom: 5px; }
+        .stat-value { font-size: 18px; font-weight: bold; }
+
+        /* 记账输入区 */
+        .input-area { background: #fff; border-radius: 16px; padding: 20px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.02); }
+        .input-row { display: flex; gap: 10px; margin-bottom: 10px; }
+        input { flex: 1; padding: 12px; border: 1px solid #eee; border-radius: 8px; font-size: 16px; outline: none; }
+        input:focus { border-color: #ffd97a; }
+        button { background: #4a90e2; color: white; border: none; padding: 12px 20px; border-radius: 8px; font-size: 16px; cursor: pointer; width: 100%; font-weight: bold; }
+        button:hover { background: #357abd; }
+
+        /* 账单列表 UI */
+        .bill-group { background: #fff; border-radius: 16px; padding: 15px; margin-bottom: 15px; box-shadow: 0 2px 8px rgba(0,0,0,0.02); }
+        .group-header { display: flex; justify-content: space-between; font-size: 14px; color: #999; border-bottom: 1px solid #f9f9f9; padding-bottom: 10px; margin-bottom: 10px; }
+        .bill-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid #f9f9f9; }
+        .bill-item:last-child { border-bottom: none; }
+        .bill-info { display: flex; align-items: center; gap: 10px; }
+        .icon { width: 40px; height: 40px; background: #f0f5ff; border-radius: 50%; display: flex; justify-content: center; align-items: center; font-size: 20px; }
+        .bill-desc { display: flex; flex-direction: column; }
+        .category { font-weight: bold; font-size: 15px; }
+        .merchant { font-size: 12px; color: #999; margin-top: 3px; }
+        .amount { font-size: 16px; font-weight: bold; color: #333; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- 顶部数据 -->
+        <div class="header-card">
+            <div class="today">今日支出(元)</div>
+            <div class="today-amount" id="todayTotal">0.00</div>
+            <div class="month-stats">
+                <div class="stat-box">
+                    <span class="stat-label">本月支出(元)</span>
+                    <span class="stat-value" id="monthExpense">0.00</span>
+                </div>
+                <div class="stat-box">
+                    <span class="stat-label">本月收入(元)</span>
+                    <span class="stat-value">0.00</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- 输入区 -->
+        <div class="input-area">
+            <div class="input-row">
+                <input type="number" id="amountInput" placeholder="金额 (如: 25.5)" step="0.01">
+                <input type="text" id="descInput" placeholder="商户/备注 (如: 美团外卖)">
+            </div>
+            <button onclick="addBill()">智能记一笔</button>
+        </div>
+
+        <!-- 账单列表 -->
+        <div id="billList">
+            <!-- 动态生成列表 -->
+        </div>
+    </div>
+
+    <script>
+        // 1. 自动分类规则引擎
+        function getCategory(desc) {
+            const text = desc.toLowerCase();
+            if (text.includes('美团') || text.includes('饿了么') || text.includes('饭店') || text.includes('奶茶') || text.includes('咖啡')) {
+                return { name: '餐饮', icon: '🍱' };
+            } else if (text.includes('滴滴') || text.includes('地铁') || text.includes('公交') || text.includes('打车') || text.includes('加油')) {
+                return { name: '交通', icon: '🚕' };
+            } else if (text.includes('淘宝') || text.includes('京东') || text.includes('拼多多') || text.includes('超市')) {
+                return { name: '购物', icon: '🛍️' };
+            } else if (text.includes('房租') || text.includes('水电') || text.includes('物业')) {
+                return { name: '居住', icon: '🏠' };
+            } else {
+                return { name: '其他消费', icon: '💰' };
+            }
+        }
+
+        // 2. 从本地存储获取数据
+        let bills = JSON.parse(localStorage.getItem('myBills')) || [];
+
+        // 3. 新增账单
+        function addBill() {
+            const amount = parseFloat(document.getElementById('amountInput').value);
+            const desc = document.getElementById('descInput').value.trim();
+
+            if (!amount || isNaN(amount)) { alert('请输入正确的金额！'); return; }
+            if (!desc) { alert('请输入商户或备注！'); return; }
+
+            const category = getCategory(desc); // 自动分类
+            const now = new Date();
+            
+            const newBill = {
+                id: Date.now(),
+                amount: amount,
+                desc: desc,
+                category: category.name,
+                icon: category.icon,
+                time: now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0'),
+                date: now.toISOString().split('T')[0]
+            };
+
+            bills.unshift(newBill); // 加到最前面
+            localStorage.setItem('myBills', JSON.stringify(bills)); // 存入本地
+            
+            // 清空输入框并刷新页面
+            document.getElementById('amountInput').value = '';
+            document.getElementById('descInput').value = '';
+            renderBills();
+        }
+
+        // 4. 渲染页面
+        function renderBills() {
+            const listContainer = document.getElementById('billList');
+            listContainer.innerHTML = '';
+            
+            let todayExpense = 0;
+            const todayStr = new Date().toISOString().split('T')[0];
+
+            if (bills.length === 0) {
+                listContainer.innerHTML = '<div style="text-align:center; color:#999; padding:20px;">暂无账单，快记一笔吧~</div>';
+            }
+
+            bills.forEach(bill => {
+                if (bill.date === todayStr) todayExpense += bill.amount;
+
+                // 按日期分组展示（简化版，直接平铺）
+                const itemHTML = `
+                    <div class="bill-item">
+                        <div class="bill-info">
+                            <div class="icon">${bill.icon}</div>
+                            <div class="bill-desc">
+                                <span class="category">${bill.category}</span>
+                                <span class="merchant">${bill.time} | ${bill.desc}</span>
+                            </div>
+                        </div>
+                        <div class="amount">-${bill.amount.toFixed(2)}</div>
+                    </div>
+                `;
+                listContainer.innerHTML += itemHTML;
+            });
+
+            // 更新头部数据
+            document.getElementById('todayTotal').innerText = todayExpense.toFixed(2);
+            document.getElementById('monthExpense').innerText = todayExpense.toFixed(2); // 简化处理，暂只算今天
+        }
+
+        // 初始化渲染
+        renderBills();
+    </script>
+</body>
+</html>
